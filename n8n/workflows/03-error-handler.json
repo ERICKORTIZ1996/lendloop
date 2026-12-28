@@ -1,0 +1,76 @@
+{
+  "id": "lendloopErrorHandler",
+  "name": "LendLoop Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "33333333-3333-4333-8333-333333333301",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const execution = $json.execution || {};\nconst workflow = $json.workflow || {};\nconst error = execution.error || {};\nconst metadata = {\n  workflowId: workflow.id || null,\n  workflowName: workflow.name || null,\n  executionId: execution.id || null,\n  lastNodeExecuted: execution.lastNodeExecuted || null,\n  mode: execution.mode || null,\n  errorMessage: error.message || 'Unknown error',\n  timestamp: new Date().toISOString()\n};\nconsole.log(JSON.stringify({ source: 'lendloop-error-handler', ...metadata }));\nreturn [{ json: metadata }];"
+      },
+      "id": "33333333-3333-4333-8333-333333333302",
+      "name": "Log Failure Metadata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $env.N8N_ERROR_ALERT_WEBHOOK_URL }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "33333333-3333-4333-8333-333333333303",
+      "name": "Alert Webhook Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_ERROR_ALERT_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: `LendLoop workflow failed: ${$json.workflowName} / ${$json.lastNodeExecuted}`, workflowName: $json.workflowName, lastNodeExecuted: $json.lastNodeExecuted, errorMessage: $json.errorMessage, timestamp: $json.timestamp }) }}",
+        "options": {}
+      },
+      "id": "33333333-3333-4333-8333-333333333304",
+      "name": "Send Optional Failure Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, -120],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [[{ "node": "Log Failure Metadata", "type": "main", "index": 0 }]]
+    },
+    "Log Failure Metadata": {
+      "main": [[{ "node": "Alert Webhook Configured?", "type": "main", "index": 0 }]]
+    },
+    "Alert Webhook Configured?": {
+      "main": [
+        [{ "node": "Send Optional Failure Alert", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

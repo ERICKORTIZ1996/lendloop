@@ -1,0 +1,155 @@
+{
+  "id": "lendloopRequestNotify",
+  "name": "LendLoop Request Notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request-notification",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111101",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 0],
+      "webhookId": "lendloop-request-notification"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.N8N_WEBHOOK_SECRET;\nconst headers = $json.headers || {};\nconst timestamp = String(headers['x-lendloop-timestamp'] || headers['X-LendLoop-Timestamp'] || '');\nconst signature = String(headers['x-lendloop-signature'] || headers['X-LendLoop-Signature'] || '').toLowerCase();\nconst rawBody = typeof $json.body === 'string' ? $json.body : JSON.stringify($json.body || {});\nconst windowMs = 5 * 60 * 1000;\nlet valid = false;\nlet reason = 'invalid';\n\nif (!secret) {\n  reason = 'missing-secret';\n} else if (!/^\\d+$/.test(timestamp)) {\n  reason = 'invalid-timestamp';\n} else if (Math.abs(Date.now() - Number(timestamp)) > windowMs) {\n  reason = 'stale-timestamp';\n} else {\n  const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n  const expectedBuf = Buffer.from(expected, 'hex');\n  const providedBuf = Buffer.from(signature, 'hex');\n  valid = expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);\n  reason = valid ? 'ok' : 'bad-signature';\n}\n\nlet payload = {};\ntry {\n  payload = typeof $json.body === 'string' ? JSON.parse($json.body) : ($json.body || {});\n} catch (error) {\n  valid = false;\n  reason = 'invalid-json';\n}\n\nreturn [{\n  json: {\n    valid,\n    reason,\n    eventType: payload.eventType || null,\n    loanId: payload.loanId || null,\n    toolName: payload.toolName || null,\n    startDate: payload.startDate || null,\n    endDate: payload.endDate || null,\n    status: payload.status || null\n  }\n}];"
+      },
+      "id": "11111111-1111-4111-8111-111111111102",
+      "name": "Verify HMAC",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.valid }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111103",
+      "name": "Signature Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const channel = $env.N8N_NOTIFY_CHANNEL || 'log';\nconst summary = {\n  channel,\n  eventType: $json.eventType,\n  loanId: $json.loanId,\n  toolName: $json.toolName,\n  startDate: $json.startDate,\n  endDate: $json.endDate,\n  status: $json.status,\n  notifiedAt: new Date().toISOString()\n};\nconsole.log(JSON.stringify({ source: 'lendloop-request-notification', ...summary }));\nreturn [{ json: summary }];"
+      },
+      "id": "11111111-1111-4111-8111-111111111104",
+      "name": "Build Minimal Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, -120],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $env.N8N_NOTIFY_WEBHOOK_URL }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111105",
+      "name": "Optional Channel Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [960, -120]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_NOTIFY_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: `LendLoop ${$json.eventType}: ${$json.toolName} (${$json.loanId})`, eventType: $json.eventType, loanId: $json.loanId, toolName: $json.toolName, startDate: $json.startDate, endDate: $json.endDate, status: $json.status }) }}",
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111106",
+      "name": "Send Optional Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, -220],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, loanId: $json.loanId, eventType: $json.eventType }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111107",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1440, -120]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111108",
+      "name": "Respond Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [720, 140]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Verify HMAC", "type": "main", "index": 0 }]]
+    },
+    "Verify HMAC": {
+      "main": [[{ "node": "Signature Valid?", "type": "main", "index": 0 }]]
+    },
+    "Signature Valid?": {
+      "main": [
+        [{ "node": "Build Minimal Notification", "type": "main", "index": 0 }],
+        [{ "node": "Respond Unauthorized", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Minimal Notification": {
+      "main": [[{ "node": "Optional Channel Configured?", "type": "main", "index": 0 }]]
+    },
+    "Optional Channel Configured?": {
+      "main": [
+        [{ "node": "Send Optional Alert", "type": "main", "index": 0 }],
+        [{ "node": "Respond Success", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send Optional Alert": {
+      "main": [[{ "node": "Respond Success", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lendloopErrorHandler"
+  }
+}
